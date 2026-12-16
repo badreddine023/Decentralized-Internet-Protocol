@@ -1,51 +1,56 @@
 # Architecture Notes
 
-## 1. Design goal
+## Scope
 
-Build a network where a person can publish, retrieve, and verify content without depending on one permanent origin server. The system should degrade gracefully: if a provider disappears, a CID remains a portable reference and another peer can serve the same bytes.
+This repository currently implements one protocol-adjacent primitive: a local content-addressed blockstore. Given bytes, it computes a CIDv1 for the raw codec with a SHA-256 multihash, stores the bytes under that identifier, and verifies the identifier again on retrieval.
 
-The first implementation target is intentionally modest: a node that can store content, return a CID, expose health information, and participate in peer discovery. The smart-contract layer comes later, after the resource loop is observable.
+That primitive is useful because it separates **content identity** from a server location. It is not a network, an IPFS node, or a decentralized service. Availability is limited to the local directory until a separately designed transport or replication layer exists.
 
-## 2. Trust boundaries
+## Current component boundary
 
-| Boundary | What is trusted | What is verified |
-| --- | --- | --- |
-| Content | User input and declared metadata | Content hash / CID |
-| Transport | A peer can send bytes | Stream integrity, timeout, peer identity |
-| Storage provider | A provider can pin content | Retrieval test, CID match, provider health |
-| Identity | A public key identifies a peer | Signature over a message or capability |
-| Governance | A contract executes published rules | Contract bytecode, event log, quorum / timelock |
+```text
+caller
+  │ put(bytes) / get(cid)
+  ▼
+LocalContentStore
+  ├─ contentToCid(bytes)
+  ├─ <cid>.block on a local filesystem
+  └─ hash-on-read verification
+```
 
-The primary security assumption is not that every peer is honest. It is that peers can be untrusted while the client still verifies the content it receives.
+`src/protocol/contentStore.ts` intentionally has no dependency on a provider, wallet, chain, browser, or global singleton. That makes the storage behavior testable and lets a future node process wrap it without changing the content identity boundary.
 
-## 3. Node responsibilities
+## Trust boundaries
 
-A minimal node should have five modules:
+| Boundary             | Assumption                               | Verification in this repository                           |
+| -------------------- | ---------------------------------------- | --------------------------------------------------------- |
+| Input bytes          | Caller supplies bytes to store           | CID is computed from the exact bytes                      |
+| Local filesystem     | Files can be missing or tampered with    | Reads recompute and compare the CID                       |
+| CID input            | Caller may provide malformed identifiers | Strict base32-style validation and safe path construction |
+| Availability         | A local file remains available           | Not guaranteed; there is no replication                   |
+| Remote peer/provider | Not present yet                          | No remote trust is implied                                |
+
+A matching CID proves content integrity, not authorship, freshness, legality, availability, or truth. Those concerns require separate identity, naming, policy, and operations designs.
+
+## Future node responsibilities
+
+A later node can compose the blockstore with separate modules:
 
 ```text
 node/
-  identity        key pair, peer ID, signatures
-  content         add, hash, read, pin, garbage-collect
-  transport       libp2p streams and request framing
-  discovery       bootstrap, DHT, rendezvous, or delegated discovery
-  policy          quotas, allowlists, rate limits, and future contracts
+  content       local blockstore and verification (partly implemented)
+  identity      key pair, peer ID, signatures (not implemented)
+  transport     framed requests, limits, timeouts (not implemented)
+  discovery     bootstrap, DHT, rendezvous, or delegated discovery (not implemented)
+  replication   fetch, retry, pinset, and availability policy (not implemented)
+  admin         local operator API and metrics (not implemented)
 ```
 
-The node should expose a local administrative API, but that API is not the network protocol. A local API is for the operator; a peer protocol is for other nodes.
+The local administrative API must not be mistaken for the peer protocol. Before adding either, define request framing, maximum sizes, timeout behavior, authentication, backpressure, and error semantics.
 
-## 4. Storage path
+## Provider adapter boundary
 
-### 4.1 Local-first flow
-
-```text
-file → chunking / hashing → CID → local blockstore → pinset → peer exchange
-```
-
-The blockstore should be the source of truth for the local node. A remote pinning provider is an optional durability adapter, not the canonical database.
-
-### 4.2 Provider adapter
-
-The provider interface should be deliberately small:
+A remote pinning service can be useful for durability, but it is an availability dependency rather than proof of decentralization. A future adapter should be explicit and server-side:
 
 ```ts
 interface PinningAdapter {
@@ -56,84 +61,45 @@ interface PinningAdapter {
 }
 ```
 
-The first adapter can target a Web3.Storage-style service or another IPFS/Filecoin-backed pinning API. Credentials must remain in a local node or a server-side process. They must never be compiled into `client/`.
+Credentials must never be compiled into `client/`. Provider health and concentration should be measured rather than hidden behind marketing language.
 
-### 4.3 What “free” means
+## Development sequence
 
-The project should use “free access” carefully. A user can access the first layer without paying when other participants donate capacity, but someone still pays for electricity, storage hardware, transit, maintenance, or provider fees. The protocol should make contribution measurable and incentives optional until the usage model is understood.
+### Phase A — local integrity (current)
 
-Useful metrics:
+- deterministic CID generation for the fixed raw/SHA-256 format;
+- immutable local block writes;
+- hash-on-read verification;
+- tests for repeatability, tampering, malformed identifiers, and listing.
 
-- bytes stored and retained;
-- bytes served to other peers;
-- availability over a time window;
-- egress and ingress bandwidth;
-- retrieval success rate;
-- provider concentration;
-- cost per retained GB-month.
+### Phase B — two-process read path
 
-## 5. WTTP direction
+- define a small read-only request/response format;
+- add size limits, timeouts, and error codes;
+- retrieve a block from another local process;
+- verify the CID before returning bytes;
+- document what remains centralized in the test setup.
 
-WTTP is treated as a design direction for web-like semantics over decentralized resources. Before implementing it, the project needs a written compatibility target:
+### Phase C — optional provider and peer integrations
 
-- request method and resource naming;
-- CID and version negotiation;
-- headers or metadata for content type, cache hints, and signatures;
-- authorization capabilities;
-- mutable naming layer, if any;
-- error semantics and retry behavior;
-- replay, downgrade, and denial-of-service protections.
+- add a provider adapter behind an explicit interface;
+- add peer identities and authenticated transport;
+- add discovery only after the transport threat model is written;
+- measure availability, latency, egress, and provider concentration.
 
-A useful first experiment is a read-only request path: resolve a human-readable name to a CID, fetch the block from any available peer, verify the CID, and render the result. Writes and mutable names should be separate milestones.
+### Phase D — applications and coordination
 
-## 6. Governance boundary
+- define browser-safe read behavior and offline caching;
+- define mutable naming separately from immutable content IDs;
+- evaluate governance only for narrow, auditable registries or grants;
+- keep high-frequency content and peer traffic off-chain.
 
-Governance should not be allowed to mutate arbitrary content. A narrow first contract might only handle:
+## Non-goals for the current release
 
-- registry of approved protocol versions;
-- public grant proposals for community nodes;
-- time-delayed upgrades to an adapter registry;
-- transparent contributor accounting.
-
-Keep content, peer traffic, and high-frequency operational events off-chain. Emit hashes, commitments, and compact decisions on-chain only where public ordering is valuable.
-
-## 7. Development sequence
-
-### Phase A — reproducible storage
-
-- create a local node with a blockstore;
-- add a file and print its CID;
-- retrieve it locally and from a second node;
-- add an optional remote pinning adapter;
-- publish the exact commands and failure cases.
-
-### Phase B — peer transport
-
-- create peer identities;
-- connect two nodes over libp2p;
-- implement a framed `GET /cid` request;
-- verify returned bytes locally;
-- add timeouts, quotas, and backpressure.
-
-### Phase C — browser and gateway
-
-- define a browser-safe read API;
-- use a gateway only as an access path, not as the source of identity;
-- add local verification in the client;
-- support cached and offline reads.
-
-### Phase D — governance experiments
-
-- write a minimal contract and threat model;
-- add events and an off-chain indexer;
-- introduce a timelock and emergency pause only if justified;
-- test how the system behaves when the contract, provider, or indexer is unavailable.
-
-## 8. Non-goals for the first release
-
-- launching a token before the resource loop works;
-- claiming that one hosted provider is decentralized;
-- replacing every web standard at once;
-- putting large files or social activity directly on a blockchain;
-- promising censorship resistance without addressing gateways, metadata, abuse, and legal risk;
-- embedding secret API keys in the React application.
+- production readiness or high availability;
+- claiming censorship resistance or real decentralization;
+- token issuance, mining, or financial incentives;
+- replacing HTTP, DNS, or every web standard;
+- putting large content on a blockchain;
+- treating a hosted gateway or pinning provider as a peer network;
+- implementing WTTP, libp2p, Filecoin, smart contracts, or user-owned identity before their exact interfaces and failure modes are tested.
