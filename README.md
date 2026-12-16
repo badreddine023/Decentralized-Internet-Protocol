@@ -1,61 +1,96 @@
 # Decentralized Internet Protocol
 
-A technical exploration of content-addressed storage and interoperable peer-to-peer systems. This repository is an early prototype, not a production network or a claim that the internet is already decentralized.
+A small TypeScript/React prototype for exploring content-addressed storage and a peer-to-peer internet architecture. The repository is an early study, not a production network or a complete IPFS implementation.
 
-## Current status
+## Status
 
-The repository contains two separate pieces:
+The repository currently contains:
 
-- **Browser concept UI:** a static React/Vite explanation of a layered architecture and a simulated node console.
-- **Runnable storage core:** a small Node/TypeScript local blockstore in `src/protocol/contentStore.ts`.
+- A React/Vite browser concept UI that explains a four-layer architecture and renders a simulated node console.
+- A runnable local content-addressed blockstore in `src/protocol/contentStore.ts`.
+- Vitest coverage for deterministic identifiers, block writes and reads, listing, tamper detection, and malformed identifier rejection.
+- Architecture notes that define current trust boundaries and a phased path toward a two-process read path.
 
-The storage core accepts bytes, computes a CIDv1 using the raw codec and SHA-256 multihash, writes the block to a local directory, and verifies the CID again when reading. It is intentionally bounded: it does not connect peers, discover nodes, pin data with a remote service, provide identity, or make any decentralization guarantee.
+The browser UI does not connect to peers. Its node table, topology, latency values, CID example, identity state, and “node check” are presentation data. The storage module is the only runnable protocol-adjacent core.
 
-## What the prototype demonstrates
-
-```text
-bytes ──SHA-256──> CIDv1 ──> local block file
-  │                         │
-  └──── read + hash check <─┘
-```
-
-This is the first useful boundary for a larger system: content can be named independently of a server URL and a recipient can verify that retrieved bytes match the name. The implementation is compatible with the structure of a CIDv1 raw/SHA-256 identifier, but it is not a complete IPFS node and does not implement the IPFS networking stack.
-
-## Architecture boundary
+## What the storage prototype does
 
 ```text
-Implemented here
-  content bytes → CID calculation → local blockstore → verified retrieval
-
-Planned integrations (not implemented)
-  local blockstore → peer transport/discovery → replication and availability
-  local node → optional pinning adapter → provider durability
-  verified content → application protocols and mutable naming
-  measured resources → narrowly scoped governance experiments
+bytes ── SHA-256 ──> CIDv1 (raw codec) ──> local .block file
+  │                                      │
+  └──────────── read + hash check <──────┘
 ```
 
-The UI uses language such as “explore” and “simulated” because its node state is presentation data. Hosted pinning, Filecoin, libp2p, WTTP, smart contracts, tokens, and governance are documented directions only; no credentials or external provider calls are included.
+`LocalContentStore` exposes `put`, `get`, and `list`. `put` calculates a CIDv1 using the raw codec and SHA-256 multihash, creates a local block file, and treats repeated writes of the same bytes as idempotent. `get` validates the identifier, reads the block, and recomputes the CID before returning bytes. `list` returns verified blocks in sorted filename order.
 
-See [`docs/architecture.md`](docs/architecture.md) for trust boundaries, milestones, and the decisions that must be made before adding networking.
+A matching CID verifies that retrieved bytes match the identifier. It does not prove authorship, availability, freshness, legality, or truth. A local copy is not replicated storage.
 
-## Getting started
+## Browser concept UI
 
-Requirements: Node.js 20+ and pnpm 10+.
+Run the UI to inspect:
+
+- The Resources, Protocols, Applications, and Coordination layers.
+- A visual topology with four labeled example nodes.
+- A storage request card showing the intended CID workflow.
+- A simulated local node check and a static peer table.
+- Roadmap states for documentation, a storage adapter, real peers, and governance.
+
+The UI uses buttons and toast messages for navigation and simulated actions. The repository links, wallet connection, provider integration, peer discovery, and content exchange are not wired up.
+
+## Repository structure
+
+```text
+client/src/pages/Home.tsx       Browser concept UI and simulated node console
+client/src/App.tsx              Routes for / and /404
+src/protocol/contentStore.ts    Local content-addressed blockstore
+src/protocol/contentStore.test.ts Vitest tests for the storage boundary
+docs/architecture.md            Trust boundaries and implementation sequence
+docs/PROJECT_OVERVIEW.md        Detailed UI, storage, and roadmap notes
+server/index.ts                 Express static-file server for production output
+shared/                          Shared template constants
+vite.config.ts                  Vite build configuration
+package.json                    Supported development and validation scripts
+```
+
+## Setup and usage
+
+Requirements: Node.js 20 or newer and pnpm 10. The lockfile records the expected pnpm version and dependency graph.
+
+Install dependencies:
 
 ```bash
 pnpm install --frozen-lockfile
+```
+
+Run the TypeScript check, unit tests, and production build:
+
+```bash
 pnpm check
 pnpm test
 pnpm build
 ```
 
-Run the browser concept UI locally:
+Start the browser concept UI in development mode:
 
 ```bash
 pnpm dev
 ```
 
-Run an isolated storage experiment with the TypeScript module:
+The Vite development server prints the local URL. To preview the Vite output instead, use `pnpm preview`.
+
+After `pnpm build`, serve the bundled application with:
+
+```bash
+pnpm start
+```
+
+The server uses `PORT` when set and otherwise listens on port `3000`:
+
+```bash
+PORT=4173 pnpm start
+```
+
+Run an isolated local storage experiment without adding application code:
 
 ```bash
 pnpm exec tsx -e '
@@ -67,24 +102,26 @@ console.log(new TextDecoder().decode(await store.get(block.cid)));
 '
 ```
 
-The `.data/` directory is local experiment data and should not be committed. A CID is only a verifiable content name; storing one local copy does not make the content highly available.
+The experiment creates local data under `.data/`, which should not be committed.
 
-## Repository layout
+## Testing and validation
 
-```text
-client/                 React/Vite concept UI
-src/protocol/           runnable local content-addressed storage core
-src/protocol/*.test.ts  Vitest tests for deterministic behavior and integrity checks
-docs/architecture.md    scope, trust boundaries, and next milestones
-server/                 static production serving wrapper
-shared/                  template-shared constants
-```
+`pnpm check` runs `tsc --noEmit`. `pnpm test` runs the Vitest suite under the repository root. `pnpm build` compiles the Vite client and bundles `server/index.ts` into `dist/`.
 
-## Limitations and next steps
+The storage tests cover repeatable CID generation, changed content producing a different CID, verified round trips, idempotent writes, sorted listing, missing-directory behavior, tampered block rejection, and malformed/path-traversal identifier rejection.
 
-The prototype has one storage backend, no chunking, no garbage collection, no quotas, no encryption, no signatures, no peer identity, no transport, no discovery, no replication, no pinning adapter, no abuse controls, and no persistence format migration. The current CID encoder covers the fixed identifier format used by this module; it is not a general multicodec library.
+## Roadmap
 
-A responsible next increment would be a separately tested read-only adapter between two local processes, with explicit framing, timeouts, quotas, and CID verification. Only after that boundary is reproducible should the project evaluate libp2p discovery or a remote pinning adapter. A hosted provider would remain an availability dependency, not “the decentralized network.”
+1. **Local integrity — current:** keep the fixed raw/SHA-256 CID format, immutable local writes, hash-on-read verification, and focused tests.
+2. **Two-process read path:** define a read-only request/response format with framing, size limits, timeouts, and error codes. Verify CIDs before returning bytes.
+3. **Optional peer and provider integrations:** add explicit interfaces for authenticated transport, discovery, replication, and remote pinning. Measure availability, latency, egress, and provider concentration.
+4. **Applications and coordination:** define browser-safe reads and offline caching, separate mutable naming from immutable content IDs, and evaluate narrow auditable policy registries.
+
+## Limitations
+
+The current code has no peer transport, discovery, replication, remote pinning adapter, identity, signatures, encryption, chunking, quotas, garbage collection, abuse controls, persistence migration, or general multicodec support. It does not implement libp2p, WTTP, Filecoin, smart contracts, tokens, governance, DNS replacement, or a hosted availability service.
+
+The UI’s network and node information is simulated. The local blockstore provides one filesystem-backed copy. These boundaries must be addressed and tested before making claims about availability, interoperability, or decentralization.
 
 ## License
 
