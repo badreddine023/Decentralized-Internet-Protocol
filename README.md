@@ -1,152 +1,91 @@
 # Decentralized Internet Protocol
 
-> A React-based technical framework for building a free, user-operated internet on top of peer-to-peer storage, open protocols, and transparent coordination.
+A technical exploration of content-addressed storage and interoperable peer-to-peer systems. This repository is an early prototype, not a production network or a claim that the internet is already decentralized.
 
-**Status:** early architecture + frontend prototype  
-**Language:** English  
-**License:** MIT (planned)
+## Current status
 
-## The thesis
+The repository contains two separate pieces:
 
-The current web is usually assembled around a private origin: a company owns the server, the database, the identity layer, and the rules for access. This project explores the inverse model:
+- **Browser concept UI:** a static React/Vite explanation of a layered architecture and a simulated node console.
+- **Runnable storage core:** a small Node/TypeScript local blockstore in `src/protocol/contentStore.ts`.
 
-- users contribute resources instead of only renting them;
-- data is identified by what it is, not where a company stores it;
-- protocols provide interoperable behavior across implementations;
-- smart contracts coordinate incentives and policy without becoming a new central operator;
-- applications remain usable even when one provider disappears.
+The storage core accepts bytes, computes a CIDv1 using the raw codec and SHA-256 multihash, writes the block to a local directory, and verifies the CID again when reading. It is intentionally bounded: it does not connect peers, discover nodes, pin data with a remote service, provide identity, or make any decentralization guarantee.
 
-This repository is not claiming that decentralization makes infrastructure free by magic. Storage, bandwidth, computation, and moderation still have real costs. The goal is to make those costs visible, shareable, and governed by open rules rather than hidden behind a single vendor account.
-
-## What exists in this first slice
-
-The current release is intentionally browser-only and static. It contains:
-
-1. A technical landing page that explains the architecture as a four-layer stack.
-2. A local node console that models peer states, identity, and verification without pretending to connect to real peers.
-3. Documentation for the first practical build path: content-addressed storage through IPFS and a pinning/Filecoin-backed provider.
-4. A roadmap that moves from a static explanation to a real storage adapter and then to live peer discovery.
-
-The frontend is built with React 19, TypeScript, Vite, Tailwind CSS, Wouter, Lucide icons, and the supplied shadcn/ui primitives.
-
-## Architecture
+## What the prototype demonstrates
 
 ```text
-┌────────────────────────────────────────────────────────────┐
-│  Layer 03 · Coordination                                   │
-│  Smart contracts · DAOs · policy · incentives              │
-├────────────────────────────────────────────────────────────┤
-│  Layer 02 · Applications                                   │
-│  Social · publishing · search · AI · user-owned identity  │
-├────────────────────────────────────────────────────────────┤
-│  Layer 01 · Protocols                                      │
-│  IPFS/libp2p · WTTP-inspired semantics · peer discovery   │
-├────────────────────────────────────────────────────────────┤
-│  Layer 00 · Resources                                      │
-│  User-contributed storage · compute · bandwidth           │
-└────────────────────────────────────────────────────────────┘
+bytes ──SHA-256──> CIDv1 ──> local block file
+  │                         │
+  └──── read + hash check <─┘
 ```
 
-### Layer 00 — resources
+This is the first useful boundary for a larger system: content can be named independently of a server URL and a recipient can verify that retrieved bytes match the name. The implementation is compatible with the structure of a CIDv1 raw/SHA-256 identifier, but it is not a complete IPFS node and does not implement the IPFS networking stack.
 
-The network needs physical and virtual resources before it needs a token. The initial node should be able to contribute a small, measurable amount of disk space and bandwidth from a laptop, home server, or inexpensive community machine.
-
-### Layer 01 — protocols
-
-IPFS provides the key primitive for the first prototype: a content identifier (CID) derived from the content itself. libp2p provides the family of building blocks for peer identity, transports, discovery, and streams. WTTP is treated here as a protocol direction for web-like reads and writes over decentralized resources; the project should integrate a real implementation only after its wire format and security model are pinned down.
-
-### Layer 02 — applications
-
-Applications should be able to request a CID, resolve it through any compatible gateway or peer, and verify the resulting content locally. A future reference app can use the same data from a browser, a local node, or a community gateway.
-
-### Layer 03 — coordination
-
-Smart contracts are a coordination tool, not a replacement for every database. They are appropriate for rules that benefit from public auditability: membership, collateral, grants, contributor rewards, dispute windows, and upgrade permissions. Large content should stay off-chain and be referenced by CIDs.
-
-## The first practical node: free-start storage
-
-### Why start with storage?
-
-Storage creates a simple, testable contribution loop:
-
-1. a user creates or receives a file;
-2. the file is added to an IPFS node;
-3. IPFS returns a CID;
-4. the user or a provider pins the CID so it remains available;
-5. any peer can retrieve and verify the content by CID.
-
-This is more concrete than starting with a token. It gives the project a real object to replicate, a measurable service to expose, and a clear adapter boundary for providers such as Web3.Storage, Filecoin-backed pinning services, or a self-hosted node.
-
-### Important provider caveat
-
-A hosted pinning provider is useful for the first experiment, but it is not the decentralized network itself. The architecture must keep the provider behind an adapter so that the same CID can later be pinned by a local node, a community-run cluster, or a Filecoin-backed service. The browser prototype therefore uses provider-neutral language and does not embed credentials.
-
-A future storage adapter should expose a small interface like:
-
-```ts
-export interface ContentStore {
-  put(input: Blob | Uint8Array, options?: { name?: string }): Promise<{
-    cid: string;
-    size: number;
-    provider: string;
-  }>;
-
-  get(cid: string): Promise<Uint8Array>;
-  pin(cid: string): Promise<void>;
-  unpin(cid: string): Promise<void>;
-}
-```
-
-The static frontend intentionally does **not** call a provider API directly. API keys and write operations belong in a server-side or local-node process, not in a public browser bundle.
-
-## Repository structure
+## Architecture boundary
 
 ```text
-client/
-  src/
-    pages/Home.tsx       # protocol console landing page
-    App.tsx              # app shell and route
-    index.css            # visual system and responsive layout
-docs/
-  architecture.md       # detailed technical design and milestones
-server/                  # template compatibility placeholder only
-shared/                  # shared constants placeholder
+Implemented here
+  content bytes → CID calculation → local blockstore → verified retrieval
+
+Planned integrations (not implemented)
+  local blockstore → peer transport/discovery → replication and availability
+  local node → optional pinning adapter → provider durability
+  verified content → application protocols and mutable naming
+  measured resources → narrowly scoped governance experiments
 ```
 
-## Local development
+The UI uses language such as “explore” and “simulated” because its node state is presentation data. Hosted pinning, Filecoin, libp2p, WTTP, smart contracts, tokens, and governance are documented directions only; no credentials or external provider calls are included.
+
+See [`docs/architecture.md`](docs/architecture.md) for trust boundaries, milestones, and the decisions that must be made before adding networking.
+
+## Getting started
+
+Requirements: Node.js 20+ and pnpm 10+.
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
+pnpm check
+pnpm test
+pnpm build
+```
+
+Run the browser concept UI locally:
+
+```bash
 pnpm dev
 ```
 
-The project also supports the template checks:
+Run an isolated storage experiment with the TypeScript module:
 
 ```bash
-pnpm check
-pnpm build
-pnpm format
+pnpm exec tsx -e '
+import { LocalContentStore } from "./src/protocol/contentStore.ts";
+const store = new LocalContentStore("./.data/blocks");
+const block = await store.put(new TextEncoder().encode("hello protocol"));
+console.log(block);
+console.log(new TextDecoder().decode(await store.get(block.cid)));
+'
 ```
 
-## Near-term milestones
+The `.data/` directory is local experiment data and should not be committed. A CID is only a verifiable content name; storing one local copy does not make the content highly available.
 
-- [x] Document a layered architecture and the first storage primitive.
-- [x] Ship a browser-only node console with explicit demo state.
-- [ ] Add a local node package that can add, pin, and retrieve CIDs.
-- [ ] Add an adapter for a pinning/Filecoin-backed provider without exposing credentials.
-- [ ] Add libp2p peer identity and discovery for local development.
-- [ ] Define a WTTP-compatible request/response boundary and test vectors.
-- [ ] Add offline-first application behavior and local verification.
-- [ ] Prototype a governance contract with a narrow, auditable scope.
+## Repository layout
 
-## Principles for contributors
+```text
+client/                 React/Vite concept UI
+src/protocol/           runnable local content-addressed storage core
+src/protocol/*.test.ts  Vitest tests for deterministic behavior and integrity checks
+docs/architecture.md    scope, trust boundaries, and next milestones
+server/                 static production serving wrapper
+shared/                  template-shared constants
+```
 
-1. **Do not hide centralization.** If a hosted service is used, name it and isolate it behind an adapter.
-2. **Verify locally where possible.** A user should be able to inspect a CID, signature, or policy without asking a company for permission.
-3. **Keep the protocol smaller than the application.** A reliable primitive beats a large collection of speculative features.
-4. **Prefer reversible decisions.** Early interfaces should be replaceable while keeping CIDs and user-owned keys portable.
-5. **Measure the free path.** Track disk, bandwidth, latency, availability, and provider dependency rather than promising zero cost.
+## Limitations and next steps
 
-## Contribution
+The prototype has one storage backend, no chunking, no garbage collection, no quotas, no encryption, no signatures, no peer identity, no transport, no discovery, no replication, no pinning adapter, no abuse controls, and no persistence format migration. The current CID encoder covers the fixed identifier format used by this module; it is not a general multicodec library.
 
-The best first contribution is a reproducible storage experiment: document the environment, add a small public file, record its CID, retrieve it from a second peer or gateway, and explain what remains centralized. Open an issue or pull request with the experiment before proposing a token or a new chain.
+A responsible next increment would be a separately tested read-only adapter between two local processes, with explicit framing, timeouts, quotas, and CID verification. Only after that boundary is reproducible should the project evaluate libp2p discovery or a remote pinning adapter. A hosted provider would remain an availability dependency, not “the decentralized network.”
+
+## License
+
+MIT. See [`LICENSE`](LICENSE).
